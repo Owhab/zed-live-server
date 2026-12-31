@@ -181,6 +181,11 @@ fn execute(
             let url = live.url_for(&file).ok_or_else(|| {
                 format!("{} is outside {}", file.display(), live.root.display())
             })?;
+            // Shown in Zed's server logs, for when the browser does not appear.
+            eprintln!("opening {url}");
+            if std::env::var_os("HTML_LIVE_SERVER_NO_BROWSER").is_some() {
+                return Ok(());
+            }
             open::that_detached(&url).map_err(|e| format!("cannot open browser for {url}: {e}"))
         }
         other => Err(format!("unknown command {other}")),

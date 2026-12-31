@@ -1,18 +1,15 @@
 //! Drives the real binary the way Zed does, then talks to the Live Server.
 
-#![cfg(unix)]
-
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    os::unix::fs::{symlink, PermissionsExt},
-    path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     thread::sleep,
     time::Duration,
 };
 
+use lsp_types::Url;
 use serde_json::{json, Value};
 
 struct Client {
@@ -78,37 +75,31 @@ fn get(port: u16, path: &str, host: &str) -> String {
 fn open_serve_reload_stop() {
     let base = std::env::temp_dir().join(format!("html-live-server-test-{}", std::process::id()));
     let root = base.join("project");
-    let bin = base.join("bin");
     fs::create_dir_all(root.join("sub dir")).unwrap();
-    fs::create_dir_all(&bin).unwrap();
     fs::write(root.join("sub dir/page.html"), "<body>hello</BODY>").unwrap();
     fs::write(root.join("style.css"), "a{}").unwrap();
     fs::write(base.join("secret.txt"), "secret").unwrap();
-    symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
-
-    // A stand-in browser that records the URL it was asked to open.
-    let opened: PathBuf = base.join("opened");
-    let fake = bin.join("xdg-open");
-    fs::write(&fake, format!("#!/bin/sh\necho \"$1\" > '{}'\n", opened.display())).unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_html-live-server"))
-        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
-        .env_remove("BROWSER")
+        .env("HTML_LIVE_SERVER_NO_BROWSER", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
     let mut client = Client {
         input: child.stdin.take().unwrap(),
         output: BufReader::new(child.stdout.take().unwrap()),
         child,
     };
 
-    let uri = format!("file://{}/sub%20dir/page.html", root.display());
+    let uri = Url::from_file_path(root.join("sub dir").join("page.html")).unwrap().to_string();
     client.request(1, "initialize", json!({
         "capabilities": {},
-        "rootUri": format!("file://{}", root.display()),
+        "rootUri": Url::from_file_path(&root).unwrap().as_str(),
         "initializationOptions": {"port": 47300},
     }));
     client.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
@@ -126,16 +117,22 @@ fn open_serve_reload_stop() {
     let text = notes[0]["params"]["message"].as_str().unwrap();
     let port: u16 = text.rsplit(' ').next().unwrap().parse().unwrap();
 
+    let mut line = String::new();
+    log.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), format!("opening http://127.0.0.1:{port}/sub%20dir/page.html"));
+    // Let the watcher settle, so creating the files above cannot count as a save.
     sleep(Duration::from_millis(500));
-    let url = fs::read_to_string(&opened).unwrap();
-    assert_eq!(url.trim(), format!("http://127.0.0.1:{port}/sub%20dir/page.html"));
 
     let host = format!("127.0.0.1:{port}");
     let page = get(port, "/sub%20dir/page.html", &host);
     assert!(page.contains("hello<script>") && page.contains("</BODY>"), "{page}");
     assert!(get(port, "/style.css", &host).ends_with("a{}"));
     assert!(get(port, "/sub%20dir", &host).contains("location: /sub%20dir/"));
-    for escape in ["/../secret.txt", "/%2e%2e/secret.txt", "/link.txt"] {
+    let mut escapes = vec!["/../secret.txt", "/%2e%2e/secret.txt", "/%5C%5Chost%5Cshare"];
+    if cfg!(unix) {
+        escapes.push("/link.txt");
+    }
+    for escape in escapes {
         assert!(get(port, escape, &host).starts_with("HTTP/1.1 404"), "{escape}");
     }
     assert!(get(port, "/style.css", "evil.example").starts_with("HTTP/1.1 403"));
