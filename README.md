@@ -2,12 +2,12 @@
 
 Serves your project on a local port and reloads the browser when you save.
 
-## Install (Linux, dev extension)
+## Install (dev extension)
 
 1. Clone this repository. Building the extension needs Rust installed through `rustup`.
 2. In Zed, run `zed: install dev extension` from the command palette and pick the folder.
 
-The extension downloads the server from this repository's releases (x86_64 and aarch64). To use your own build instead, run `cargo install --path server`; an `html-live-server` on your `PATH` takes precedence.
+The extension downloads the server from this repository's releases (Linux, macOS and Windows, x86_64 and aarch64). To use your own build instead, run `cargo install --path server`; an `html-live-server` on your `PATH` takes precedence.
 
 ## Use
 

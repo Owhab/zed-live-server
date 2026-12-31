@@ -9,18 +9,22 @@ struct HtmlLiveServer;
 ///
 /// The URL is fixed by version, so no rate-limited GitHub API call is needed.
 fn download(id: &LanguageServerId) -> Result<String> {
-    let target = match zed::current_platform() {
-        (zed::Os::Linux, zed::Architecture::X8664) => "x86_64-unknown-linux-musl",
-        (zed::Os::Linux, zed::Architecture::Aarch64) => "aarch64-unknown-linux-musl",
-        _ => {
-            return Err(format!(
-                "no prebuilt `{BINARY}` for this platform; install it with `cargo install`"
-            ))
+    let (os, arch) = zed::current_platform();
+    let arch = match arch {
+        zed::Architecture::X8664 => "x86_64",
+        zed::Architecture::Aarch64 => "aarch64",
+        zed::Architecture::X86 => {
+            return Err(format!("no prebuilt `{BINARY}` for 32-bit systems"))
         }
+    };
+    let (system, archive, file_type, suffix) = match os {
+        zed::Os::Linux => ("unknown-linux-musl", "tar.gz", zed::DownloadedFileType::GzipTar, ""),
+        zed::Os::Mac => ("apple-darwin", "tar.gz", zed::DownloadedFileType::GzipTar, ""),
+        zed::Os::Windows => ("pc-windows-msvc", "zip", zed::DownloadedFileType::Zip, ".exe"),
     };
     let version = env!("CARGO_PKG_VERSION");
     let directory = format!("{BINARY}-{version}");
-    let path = format!("{directory}/{BINARY}");
+    let path = format!("{directory}/{BINARY}{suffix}");
 
     if !std::fs::metadata(&path).is_ok_and(|file| file.is_file()) {
         zed::set_language_server_installation_status(
@@ -28,12 +32,14 @@ fn download(id: &LanguageServerId) -> Result<String> {
             &zed::LanguageServerInstallationStatus::Downloading,
         );
         zed::download_file(
-            &format!("{RELEASES}/v{version}/{BINARY}-{target}.tar.gz"),
+            &format!("{RELEASES}/v{version}/{BINARY}-{arch}-{system}.{archive}"),
             &directory,
-            zed::DownloadedFileType::GzipTar,
+            file_type,
         )
         .map_err(|e| format!("cannot download `{BINARY}`: {e}"))?;
-        zed::make_file_executable(&path)?;
+        if !matches!(os, zed::Os::Windows) {
+            zed::make_file_executable(&path)?;
+        }
     }
     Ok(path)
 }
