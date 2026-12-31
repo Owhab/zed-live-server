@@ -146,7 +146,15 @@ fn watch(
         if !saved {
             return;
         }
+        let modified = matches!(
+            event.kind,
+            EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any)
+        );
         for path in event.paths {
+            // Windows also marks a folder as modified when a file inside it is saved.
+            if modified && path.is_dir() {
+                continue;
+            }
             let ignored = path.strip_prefix(&watched).is_ok_and(|relative| {
                 relative
                     .components()
