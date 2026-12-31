@@ -2,7 +2,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{mpsc, Arc},
     time::Duration,
 };
@@ -232,9 +232,17 @@ async fn serve(State(shared): State<Arc<Shared>>, request: Request) -> Response 
 
     let raw = request.uri().path().to_owned();
     let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
+    let relative = Path::new(decoded.trim_start_matches('/'));
+    // Refuse drive and UNC paths before touching the filesystem: on Windows, merely
+    // resolving `\\\\host\share` would send the user's credentials to that host.
+    if relative
+        .components()
+        .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     // Canonicalizing resolves `..` and symlinks before the containment check.
-    let Ok(mut file) = tokio::fs::canonicalize(shared.root.join(decoded.trim_start_matches('/'))).await
-    else {
+    let Ok(mut file) = tokio::fs::canonicalize(shared.root.join(relative)).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if !file.starts_with(&shared.root) {
